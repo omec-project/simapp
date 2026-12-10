@@ -50,6 +50,9 @@ updates:
       timezone: "America/Los_Angeles"
     cooldown:
       default-days: 7
+    ignore:
+      # lychee tags releases as lychee-vX.Y.Z
+      - dependency-name: "https://github.com/lycheeverse/lychee"
     groups:
       pre-commit-hooks:
         patterns:
