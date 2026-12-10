@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/omec-project/util v1.10.3
+	github.com/omec-project/util v1.10.4
 	github.com/spf13/viper v1.21.0
 	github.com/urfave/cli/v3 v3.14.0
 	go.uber.org/zap v1.28.0
