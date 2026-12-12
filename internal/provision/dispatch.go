@@ -20,9 +20,8 @@ import (
 func DispatchAllSubscribers(configMsgChan chan configMessage, wg *sync.WaitGroup) {
 	logger.SimappLog.Infoln("number of subscriber ranges", len(factory.SimappConfig.Configuration.Subscriber))
 	for _, subscribers := range factory.SimappConfig.Configuration.Subscriber {
-		logger.SimappLog.Infof("subscribers: UeIdStart: %s, UeIdEnd: %s, PlmnId: %s, OPc: %s, OP: %s, Key: %s, SequenceNumber: %s",
-			subscribers.UeIdStart, subscribers.UeIdEnd, subscribers.PlmnId, subscribers.OPc,
-			subscribers.OP, subscribers.Key, subscribers.SequenceNumber)
+		logger.SimappLog.Infof("subscribers: UeIdStart: %s, UeIdEnd: %s, PlmnId: %s, SequenceNumber: %s",
+			subscribers.UeIdStart, subscribers.UeIdEnd, subscribers.PlmnId, subscribers.SequenceNumber)
 		start, err := strconv.Atoi(subscribers.UeIdStart)
 		if err != nil {
 			logger.SimappLog.Errorln("error in Atoi with UeIdStart", err)

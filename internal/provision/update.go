@@ -61,9 +61,6 @@ func UpdateConfig(f string) error {
 			logger.SimappLog.Infoln("UeIdStart", newSubscribers.UeIdStart)
 			logger.SimappLog.Infoln("UeIdEnd", newSubscribers.UeIdEnd)
 			logger.SimappLog.Infoln("PlmnId", newSubscribers.PlmnId)
-			logger.SimappLog.Infoln("OPc", newSubscribers.OPc)
-			logger.SimappLog.Infoln("OP", newSubscribers.OP)
-			logger.SimappLog.Infoln("Key", newSubscribers.Key)
 			logger.SimappLog.Infoln("SequenceNumber", newSubscribers.SequenceNumber)
 
 			newStart, err := strconv.Atoi(newSubscribers.UeIdStart)

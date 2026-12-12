@@ -192,3 +192,97 @@ func TestCompareGroupDetectsRangeChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkSliceGbrIsSentAndCompared(t *testing.T) {
+	sliceOld := &factory.NetworkSlice{
+		ApplicationFilteringRules: []*factory.ApplicationFilteringRules{
+			{
+				RuleName:       "voice",
+				BitRateUnit:    "Kbps",
+				AppMbrUplink:   200,
+				AppMbrDownlink: 200,
+				AppGbrUplink:   100,
+				AppGbrDownlink: 100,
+			},
+		},
+	}
+
+	b, err := json.Marshal(sliceOld)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var sent struct {
+		Rules []map[string]any `json:"application-filtering-rules"`
+	}
+	if err = json.Unmarshal(b, &sent); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	for _, key := range []string{"app-gbr-uplink", "app-gbr-downlink"} {
+		if got := sent.Rules[0][key]; got != float64(100) {
+			t.Fatalf("%s sent to the WebUI is %v, want 100", key, got)
+		}
+	}
+
+	ruleNew := *sliceOld.ApplicationFilteringRules[0]
+	ruleNew.AppGbrDownlink = 150
+	sliceNew := *sliceOld
+	sliceNew.ApplicationFilteringRules = []*factory.ApplicationFilteringRules{&ruleNew}
+	if !compareNetworkSlice(&sliceNew, sliceOld) {
+		t.Fatal("compareNetworkSlice returned false for a GBR change")
+	}
+}
+
+func TestNetworkSliceChargingDataIsSentAndCompared(t *testing.T) {
+	online := true
+	sliceOld := &factory.NetworkSlice{
+		ApplicationFilteringRules: []*factory.ApplicationFilteringRules{
+			{
+				RuleName: "video",
+				ChargingData: &factory.ChargingDataInfo{
+					RatingGroup:    10,
+					ServiceId:      2,
+					Online:         &online,
+					MeteringMethod: "VOLUME",
+				},
+			},
+		},
+	}
+
+	b, err := json.Marshal(sliceOld)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var sent struct {
+		Rules []struct {
+			ChargingData map[string]any `json:"charging-data"`
+		} `json:"application-filtering-rules"`
+	}
+	if err = json.Unmarshal(b, &sent); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	want := map[string]any{
+		"rating-group":    float64(10),
+		"service-id":      float64(2),
+		"online":          true,
+		"metering-method": "VOLUME",
+	}
+	got := sent.Rules[0].ChargingData
+	if len(got) != len(want) {
+		t.Fatalf("charging-data sent to the WebUI is %v, want %v", got, want)
+	}
+	for key, value := range want {
+		if got[key] != value {
+			t.Fatalf("charging-data %s sent to the WebUI is %v, want %v", key, got[key], value)
+		}
+	}
+
+	chargingNew := *sliceOld.ApplicationFilteringRules[0].ChargingData
+	chargingNew.RatingGroup = 11
+	ruleNew := *sliceOld.ApplicationFilteringRules[0]
+	ruleNew.ChargingData = &chargingNew
+	sliceNew := *sliceOld
+	sliceNew.ApplicationFilteringRules = []*factory.ApplicationFilteringRules{&ruleNew}
+	if !compareNetworkSlice(&sliceNew, sliceOld) {
+		t.Fatal("compareNetworkSlice returned false for a charging-data change")
+	}
+}
