@@ -125,8 +125,19 @@ type Upf struct {
 	UpfPort int    `yaml:"upf-port,omitempty" json:"upf-port,omitempty"`
 }
 
+// ChargingDataInfo is the charging of a rule's traffic, sent to the WebUI as the rule's
+// charging-data (TS 29.512 ChargingData). The WebUI validates it.
+type ChargingDataInfo struct {
+	Online         *bool  `yaml:"online,omitempty" json:"online,omitempty"`
+	Offline        *bool  `yaml:"offline,omitempty" json:"offline,omitempty"`
+	MeteringMethod string `yaml:"metering-method,omitempty" json:"metering-method,omitempty"`
+	RatingGroup    int32  `yaml:"rating-group,omitempty" json:"rating-group,omitempty"`
+	ServiceId      int32  `yaml:"service-id,omitempty" json:"service-id,omitempty"`
+}
+
 type ApplicationFilteringRules struct {
 	TrafficClass   *TrafficClassInfo `yaml:"traffic-class,omitempty" json:"traffic-class,omitempty"`
+	ChargingData   *ChargingDataInfo `yaml:"charging-data,omitempty" json:"charging-data,omitempty"`
 	RuleName       string            `yaml:"rule-name,omitempty" json:"rule-name,omitempty"`
 	Action         string            `yaml:"action,omitempty" json:"action,omitempty"`
 	Endpoint       string            `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
@@ -138,4 +149,6 @@ type ApplicationFilteringRules struct {
 	EndPort        int32             `yaml:"dest-port-end,omitempty" json:"dest-port-end,omitempty"`
 	AppMbrUplink   int32             `yaml:"app-mbr-uplink,omitempty" json:"app-mbr-uplink,omitempty"`
 	AppMbrDownlink int32             `yaml:"app-mbr-downlink,omitempty" json:"app-mbr-downlink,omitempty"`
+	AppGbrUplink   int32             `yaml:"app-gbr-uplink,omitempty" json:"app-gbr-uplink,omitempty"`
+	AppGbrDownlink int32             `yaml:"app-gbr-downlink,omitempty" json:"app-gbr-downlink,omitempty"`
 }

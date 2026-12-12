@@ -146,12 +146,28 @@ configuration:
             arp: 6
             pdb: 300
             pelr: 6
-          rule-trigger: "timer,0" #immeidate creation of this bearer immediately. Create after 10 sec time.
-      qos:
-        uplink: 2 #2Mbps
-        downlink: 5 #5Mbps
-        bitrate-unit: Mbps
-        traffic-class: "silver" #default bearer QCI/ARP
+          rule-trigger: "timer,0" #create this bearer immediately, with no delay.
+        - rule-name: rule6
+          priority: 5
+          action: "permit"
+          endpoint: 1.1.1.3/32
+          app-mbr-uplink: 2
+          app-mbr-downlink: 2
+          app-gbr-uplink: 1 #guaranteed bit rate, needs a GBR 5QI in traffic-class
+          app-gbr-downlink: 1
+          bitrate-unit: Mbps
+          traffic-class:
+            name: "voice"
+            qci: 1
+            arp: 2
+            pdb: 100
+            pelr: 2
+          charging-data: #charging data of the PCC rule
+            rating-group: 10 #required, greater than 0
+            service-id: 1
+            online: false #online and offline must differ when both are set
+            offline: true
+            metering-method: VOLUME #DURATION, VOLUME, DURATION_VOLUME or EVENT
       site-info:
         gNodeBs:
           - name: menlo-gnb1
