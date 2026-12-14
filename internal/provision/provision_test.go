@@ -193,6 +193,40 @@ func TestCompareGroupDetectsRangeChanges(t *testing.T) {
 	}
 }
 
+func TestCompareGroupDetectsIpDomainChanges(t *testing.T) {
+	tests := []struct {
+		mutate func(*factory.IpDomain)
+		name   string
+	}{
+		{name: "dns primary", mutate: func(d *factory.IpDomain) { d.DnsPrimary = "1.1.1.1" }},
+		{name: "dns secondary", mutate: func(d *factory.IpDomain) { d.DnsSecondary = "1.0.0.1" }},
+		{name: "pcscf primary", mutate: func(d *factory.IpDomain) { d.PcscfPrimary = "10.0.0.2" }},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ipDomain := factory.IpDomain{
+				Dnn:          "ims",
+				DnsPrimary:   "8.8.8.8",
+				DnsSecondary: "8.8.4.4",
+				PcscfPrimary: "10.0.0.1",
+				UePool:       "172.250.0.0/16",
+				Mtu:          1460,
+			}
+			groupOld := &factory.DevGroup{IpDomains: []factory.IpDomain{ipDomain}}
+			groupNew := &factory.DevGroup{IpDomains: []factory.IpDomain{ipDomain}}
+			test.mutate(&groupNew.IpDomains[0])
+
+			if !compareGroup(groupNew, groupOld) {
+				t.Fatalf("compareGroup returned false for %s change", test.name)
+			}
+			if compareGroup(groupOld, groupOld) {
+				t.Fatal("compareGroup returned true for an unchanged group")
+			}
+		})
+	}
+}
+
 func TestNetworkSliceGbrIsSentAndCompared(t *testing.T) {
 	sliceOld := &factory.NetworkSlice{
 		ApplicationFilteringRules: []*factory.ApplicationFilteringRules{
