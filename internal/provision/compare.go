@@ -118,6 +118,16 @@ func compareGroup(groupNew *factory.DevGroup, groupOld *factory.DevGroup) bool {
 			return true
 		}
 
+		if oldIpDomain.DnsPrimary != newIpDomain.DnsPrimary {
+			logger.SimappLog.Infoln("DnsPrimary changed")
+			return true
+		}
+
+		if oldIpDomain.DnsSecondary != newIpDomain.DnsSecondary {
+			logger.SimappLog.Infoln("DnsSecondary changed")
+			return true
+		}
+
 		if oldIpDomain.PcscfPrimary != newIpDomain.PcscfPrimary {
 			logger.SimappLog.Infoln("PcscfPrimary changed")
 			return true
