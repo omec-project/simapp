@@ -7,6 +7,7 @@ package provision
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"sync"
 )
@@ -15,6 +16,7 @@ const (
 	add_op = iota
 	modify_op
 	delete_op
+	replace_op // delete what the webui has, then add
 )
 
 const (
@@ -26,11 +28,21 @@ const (
 const httpProtocol = "http://"
 
 type configMessage struct {
-	msgPtr  *bytes.Buffer
-	wg      *sync.WaitGroup
-	name    string
-	msgType int
-	msgOp   int
+	msgPtr   *bytes.Buffer
+	delivery *delivery
+	name     string
+	msgType  int
+	msgOp    int
+}
+
+// delivery is how the dispatcher of a message follows it.
+type delivery struct {
+	// ctx ends the retries when it is done.
+	ctx context.Context
+	// wg is done when the message is, accepted or not.
+	wg *sync.WaitGroup
+	// accepted is called before that if the webui accepted the message.
+	accepted func()
 }
 
 func (msg configMessage) String() string {
@@ -42,6 +54,8 @@ func (msg configMessage) String() string {
 		msgOp = "modify_op"
 	case delete_op:
 		msgOp = "delete_op"
+	case replace_op:
+		msgOp = "replace_op"
 	}
 
 	switch msg.msgType {

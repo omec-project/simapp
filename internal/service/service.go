@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 
@@ -66,11 +65,11 @@ func syncConfig(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		logger.SimappLog.Errorln(err)
 	}
-	provision.DispatchAllGroups(provision.MsgChan, nil)
-	provision.DispatchAllNetworkSlices(provision.MsgChan, nil)
+	provision.Synchronize()
 }
 
-// Start provisions the webui and then serves /synchronize until the process is terminated.
+// Start provisions the webui, sends it the changes of the config file and serves /synchronize,
+// until the process is terminated.
 func (s *SIMApp) Start() error {
 	// The /synchronize server, created up front so that a SIGTERM in any phase
 	// can shut it down.
@@ -78,37 +77,11 @@ func (s *SIMApp) Start() error {
 	s.handleTermination()
 
 	go provision.SendMessage(provision.MsgChan, s.subProvisionEndpt)
-	go provision.WatchConfig()
 
 	// Wait for webui to be ready before dispatching any messages.
 	provision.WaitForWebui(s.subProvisionEndpt)
 
-	// Provisioning must follow a strict order because the webconsole's sync logic
-	// (triggered on device-group/network-slice creation) checks whether subscriber
-	// auth data already exists in the DB. If subscribers aren't committed yet,
-	// policy data is never written and UEs get REGISTRATION-REJECT.
-	//
-	// Phase 1: Subscribers (auth data must exist first)
-	// Phase 2: Device groups (reference subscriber IMSIs)
-	// Phase 3: Network slices (reference device groups; creation triggers final sync)
-
-	// Phase 1: Subscribers
-	var subscriberWg sync.WaitGroup
-	provision.DispatchAllSubscribers(provision.MsgChan, &subscriberWg)
-	subscriberWg.Wait()
-	logger.SimappLog.Infoln("phase 1 complete: subscribers provisioned")
-
-	// Phase 2: Device groups
-	var groupWg sync.WaitGroup
-	provision.DispatchAllGroups(provision.MsgChan, &groupWg)
-	groupWg.Wait()
-	logger.SimappLog.Infoln("phase 2 complete: device groups provisioned")
-
-	// Phase 3: Network slices
-	var sliceWg sync.WaitGroup
-	provision.DispatchAllNetworkSlices(provision.MsgChan, &sliceWg)
-	sliceWg.Wait()
-	logger.SimappLog.Infoln("phase 3 complete: network slices provisioned")
+	go provision.Run(context.Background())
 
 	http.HandleFunc("/synchronize", syncConfig)
 	err := s.syncServer.ListenAndServe()

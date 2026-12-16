@@ -6,8 +6,6 @@
 package provision
 
 import (
-	"crypto/sha1"
-	"encoding/hex"
 	"reflect"
 	"slices"
 
@@ -55,8 +53,8 @@ func compareGroup(groupNew *factory.DevGroup, groupOld *factory.DevGroup) bool {
 		return true
 	}
 
-	if len(groupNew.Imsis) != len(groupOld.Imsis) {
-		logger.SimappLog.Infoln("number of Imsis changed")
+	if !slices.Equal(groupNew.Imsis, groupOld.Imsis) {
+		logger.SimappLog.Infoln("imsis list has changed")
 		return true
 	}
 
@@ -68,29 +66,6 @@ func compareGroup(groupNew *factory.DevGroup, groupOld *factory.DevGroup) bool {
 	// Compare MSISDN lists
 	if !reflect.DeepEqual(groupNew.Msisdns, groupOld.Msisdns) {
 		logger.SimappLog.Infoln("msisdns list has changed")
-		return true
-	}
-
-	var allimsiNew string
-	for _, imsi := range groupNew.Imsis {
-		allimsiNew = allimsiNew + imsi
-	}
-	h1 := sha1.New()
-	h1.Write([]byte(allimsiNew))
-	bs1 := h1.Sum(nil)
-	strcode1 := hex.EncodeToString(bs1[:])
-
-	var allimsiOld string
-	for _, imsi := range groupOld.Imsis {
-		allimsiOld = allimsiOld + imsi
-	}
-	h2 := sha1.New()
-	h2.Write([]byte(allimsiOld))
-	bs2 := h2.Sum(nil)
-	strcode2 := hex.EncodeToString(bs2[:])
-
-	logger.SimappLog.Infof("CODE1: %s and CODE2: %s", strcode1, strcode2)
-	if strcode2 != strcode1 {
 		return true
 	}
 
@@ -196,26 +171,10 @@ func compareNetworkSlice(sliceNew *factory.NetworkSlice, sliceOld *factory.Netwo
 			return true // 2 network slices have some difference
 		}
 	}
-	oldSite := sliceOld.SiteInfo
-	newSite := sliceNew.SiteInfo
-	if oldSite.SiteName != newSite.SiteName {
-		logger.SimappLog.Infoln("site name changed")
+	// the site info and any part of it may be absent
+	if !reflect.DeepEqual(sliceNew.SiteInfo, sliceOld.SiteInfo) {
+		logger.SimappLog.Infoln("site info changed")
 		return true
-	}
-	oldUpf := oldSite.Upf
-	newUpf := newSite.Upf
-	if (oldUpf.UpfName != newUpf.UpfName) && (oldUpf.UpfPort != newUpf.UpfPort) {
-		logger.SimappLog.Infoln("upf details changed")
-		return true
-	}
-
-	for _, newgnb := range newSite.Gnb {
-		if !slices.ContainsFunc(oldSite.Gnb, func(oldgnb *factory.Gnb) bool {
-			return newgnb.Name == oldgnb.Name && newgnb.Tac == oldgnb.Tac
-		}) {
-			logger.SimappLog.Infoln("gnb changed in slice")
-			return true // change in slice details
-		}
 	}
 
 	logger.SimappLog.Warnln("no change in slices")

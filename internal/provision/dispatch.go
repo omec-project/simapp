@@ -10,49 +10,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"sync"
 
 	"github.com/omec-project/simapp/internal/factory"
 	"github.com/omec-project/simapp/internal/logger"
 )
 
-// DispatchAllSubscribers queues every configured entry for provisioning.
-func DispatchAllSubscribers(configMsgChan chan configMessage, wg *sync.WaitGroup) {
-	logger.SimappLog.Infoln("number of subscriber ranges", len(factory.SimappConfig.Configuration.Subscriber))
-	for _, subscribers := range factory.SimappConfig.Configuration.Subscriber {
-		logger.SimappLog.Infof("subscribers: UeIdStart: %s, UeIdEnd: %s, PlmnId: %s, SequenceNumber: %s",
-			subscribers.UeIdStart, subscribers.UeIdEnd, subscribers.PlmnId, subscribers.SequenceNumber)
-		start, err := strconv.Atoi(subscribers.UeIdStart)
-		if err != nil {
-			logger.SimappLog.Errorln("error in Atoi with UeIdStart", err)
-			continue
-		}
-		end, err := strconv.Atoi(subscribers.UeIdEnd)
-		if err != nil {
-			logger.SimappLog.Errorln("error in Atoi with UeIdEnd", err)
-			continue
-		}
-		for i := start; i <= end; i++ {
-			subscribers.UeId = fmt.Sprintf("%015d", i)
-			logger.SimappLog.Debugln("ueId", subscribers.UeId)
-			b, err := json.Marshal(subscribers)
-			if err != nil {
-				logger.SimappLog.Errorln("error in marshal with subscribers", err)
-				continue
-			}
-			reqMsgBody := bytes.NewBuffer(b)
-			var msg configMessage
-			msg.msgPtr = reqMsgBody
-			msg.msgType = subscriber
-			msg.name = subscribers.UeId
-			msg.msgOp = add_op
-			if wg != nil {
-				wg.Add(1)
-				msg.wg = wg
-			}
-			configMsgChan <- msg
-		}
+func dispatchSubscriber(imsi int, subscribers *factory.Subscriber, msgOp int, d *delivery) {
+	subscriberCopy := *subscribers
+	subscriberCopy.UeId = fmt.Sprintf("%015d", imsi)
+	logger.SimappLog.Debugln("ueId", subscriberCopy.UeId)
+	var body any = &subscriberCopy
+	if msgOp == delete_op {
+		body = ""
 	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		logger.SimappLog.Errorln("error in marshal with subscribers", err)
+		return
+	}
+	dispatch(MsgChan, configMessage{msgPtr: bytes.NewBuffer(b), msgType: subscriber, name: subscriberCopy.UeId, msgOp: msgOp}, d)
+}
+
+// dispatch queues a message for SendMessage, which reports to d, if not nil, how it went.
+func dispatch(configMsgChan chan configMessage, msg configMessage, d *delivery) {
+	if d != nil {
+		d.wg.Add(1)
+		msg.delivery = d
+	}
+	configMsgChan <- msg
 }
 
 func splitNumericSuffix(value string) (string, uint64, int, error) {
@@ -71,7 +56,7 @@ func splitNumericSuffix(value string) (string, uint64, int, error) {
 	return value[:index], number, len(value) - index, nil
 }
 
-func dispatchGroup(configMsgChan chan configMessage, group *factory.DevGroup, msgOp int, wg *sync.WaitGroup) {
+func dispatchGroup(configMsgChan chan configMessage, group *factory.DevGroup, msgOp int, d *delivery) {
 	groupCopy := *group
 	group = &groupCopy
 	if msgOp != delete_op && (group.ImsiStart != "" || group.ImsiEnd != "") {
@@ -170,33 +155,28 @@ func dispatchGroup(configMsgChan chan configMessage, group *factory.DevGroup, ms
 	msg.msgType = device_group
 	msg.name = group.Name
 	msg.msgOp = msgOp
-	if wg != nil {
-		wg.Add(1)
-		msg.wg = wg
-	}
-	configMsgChan <- msg
+	dispatch(configMsgChan, msg, d)
 }
 
-// DispatchAllGroups queues every configured entry for provisioning.
-func DispatchAllGroups(configMsgChan chan configMessage, wg *sync.WaitGroup) {
-	logger.SimappLog.Infoln("number of device groups", len(factory.SimappConfig.Configuration.DevGroup))
-	for _, group := range factory.SimappConfig.Configuration.DevGroup {
-		dispatchGroup(configMsgChan, group, add_op, wg)
-	}
-}
-
-func dispatchNetworkSlice(configMsgChan chan configMessage, slice *factory.NetworkSlice, msgOp int, wg *sync.WaitGroup) {
+func dispatchNetworkSlice(configMsgChan chan configMessage, slice *factory.NetworkSlice, msgOp int, d *delivery) {
 	logger.SimappLog.Infoln("slice name:", slice.Name)
-	logger.SimappLog.Infof("slice sst %v, sd %v", slice.SliceId.Sst, slice.SliceId.Sd)
-	logger.SimappLog.Infof("slice site info: %+v", slice.SiteInfo)
-	site := slice.SiteInfo
-	logger.SimappLog.Infoln("slice site name", site.SiteName)
-	logger.SimappLog.Infoln("slice gNB", len(site.Gnb))
-	for i, gnb := range site.Gnb {
-		logger.SimappLog.Infof("slice gNB[%v] = %s, tac: %d", i, gnb.Name, gnb.Tac)
+	if slice.SliceId != nil {
+		logger.SimappLog.Infof("slice sst %v, sd %v", slice.SliceId.Sst, slice.SliceId.Sd)
+	} else {
+		logger.SimappLog.Warnln("slice id is nil")
 	}
-	logger.SimappLog.Infof("slice Plmn %+v", site.Plmn)
-	logger.SimappLog.Infof("slice Upf %+v", site.Upf)
+	logger.SimappLog.Infof("slice site info: %+v", slice.SiteInfo)
+	if site := slice.SiteInfo; site != nil {
+		logger.SimappLog.Infoln("slice site name", site.SiteName)
+		logger.SimappLog.Infoln("slice gNB", len(site.Gnb))
+		for i, gnb := range site.Gnb {
+			logger.SimappLog.Infof("slice gNB[%v] = %s, tac: %d", i, gnb.Name, gnb.Tac)
+		}
+		logger.SimappLog.Infof("slice Plmn %+v", site.Plmn)
+		logger.SimappLog.Infof("slice Upf %+v", site.Upf)
+	} else {
+		logger.SimappLog.Warnln("slice site info is nil")
+	}
 
 	logger.SimappLog.Infoln("slice device groups", slice.DevGroups)
 	for _, devGroup := range slice.DevGroups {
@@ -215,17 +195,5 @@ func dispatchNetworkSlice(configMsgChan chan configMessage, slice *factory.Netwo
 	msg.msgType = network_slice
 	msg.name = slice.Name
 	msg.msgOp = msgOp
-	if wg != nil {
-		wg.Add(1)
-		msg.wg = wg
-	}
-	configMsgChan <- msg
-}
-
-// DispatchAllNetworkSlices queues every configured entry for provisioning.
-func DispatchAllNetworkSlices(configMsgChan chan configMessage, wg *sync.WaitGroup) {
-	logger.SimappLog.Infoln("number of network slices", len(factory.SimappConfig.Configuration.NetworkSlice))
-	for _, slice := range factory.SimappConfig.Configuration.NetworkSlice {
-		dispatchNetworkSlice(configMsgChan, slice, add_op, wg)
-	}
+	dispatch(configMsgChan, msg, d)
 }
