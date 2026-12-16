@@ -6,14 +6,20 @@
 package provision
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/omec-project/simapp/internal/factory"
 	"github.com/omec-project/simapp/internal/logger"
+)
+
+var (
+	errConflict = errors.New("the webui answered with a conflict")
+	errNotFound = errors.New("the webui answered with not found")
 )
 
 // SendMessage pushes the messages of msgChan to the webui.
@@ -62,69 +68,15 @@ func SendMessage(msgChan chan configMessage, subProvisionEndpt factory.SubProvis
 			case subscriber:
 				httpend = subscriberHttpend + msg.name
 			}
-			var rsp *http.Response
-			var httpErr error
-			for {
-				if msg.msgOp == add_op {
-					logger.SimappLog.Infof("post message [%v] to %v", msg.String(), httpend)
-					req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, httpend, msg.msgPtr)
-					if err != nil {
-						logger.SimappLog.Errorf("an error occurred %v", err)
-						time.Sleep(1 * time.Second)
-						continue
-					}
-
-					req.Header.Set("Content-Type", "application/json; charset=utf-8")
-					rsp, httpErr = sendHttpReqMsg(req)
-					if httpErr != nil {
-						logger.SimappLog.Errorf("post message [%v] returned error [%v]", httpend, httpErr.Error())
-					}
-
-					logger.SimappLog.Infof("message POST %v success", rsp.StatusCode)
-				} else if msg.msgOp == modify_op {
-					logger.SimappLog.Infof("put message [%v] to %v", msg.String(), httpend)
-
-					req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, httpend, msg.msgPtr)
-					// Handle Error
-					if err != nil {
-						logger.SimappLog.Errorf("an error occurred %v", err)
-						time.Sleep(1 * time.Second)
-						continue
-					}
-					// set the request header Content-Type for json
-					req.Header.Set("Content-Type", "application/json; charset=utf-8")
-					rsp, httpErr = sendHttpReqMsg(req)
-					if httpErr != nil {
-						logger.SimappLog.Errorf("put message [%v] returned error [%v]", httpend, httpErr.Error())
-					}
-
-					logger.SimappLog.Infof("message PUT %v success", rsp.StatusCode)
-				} else if msg.msgOp == delete_op {
-					logger.SimappLog.Infof("delete message [%v] to %v", msg.String(), httpend)
-
-					req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, httpend, msg.msgPtr)
-					// Handle Error
-					if err != nil {
-						logger.SimappLog.Errorf("an error occurred %v", err)
-						time.Sleep(1 * time.Second)
-						continue
-					}
-					// set the request header Content-Type for json
-					req.Header.Set("Content-Type", "application/json; charset=utf-8")
-					rsp, httpErr = sendHttpReqMsg(req)
-					if httpErr != nil {
-						logger.SimappLog.Errorf("delete message [%v] returned error [%v]", httpend, httpErr.Error())
-					}
-					logger.SimappLog.Infof("message DEL %v success", rsp.StatusCode)
-				}
-				err := rsp.Body.Close()
-				if err != nil {
-					logger.SimappLog.Errorln(err)
-				}
-				if msg.wg != nil {
-					msg.wg.Done()
-				}
-				break
+			ctx := context.Background()
+			if msg.delivery != nil {
+				defer msg.delivery.wg.Done()
+				ctx = msg.delivery.ctx
+			}
+			if err := deliver(ctx, msg, httpend); err != nil {
+				logger.SimappLog.Errorf("%v to %v failed: %v", msg.String(), httpend, err)
+			} else if msg.delivery != nil {
+				msg.delivery.accepted()
 			}
 		}(msg)
 	}
@@ -132,4 +84,64 @@ func SendMessage(msgChan chan configMessage, subProvisionEndpt factory.SubProvis
 	// Wait for all goroutines to complete before exiting
 	wg.Wait()
 	logger.SimappLog.Infoln("all messages processed, message sender shutting down")
+}
+
+// deliver sends a message until the webui answers it or ctx is done. It returns an error unless the
+// webui accepted the message.
+func deliver(ctx context.Context, msg configMessage, httpend string) error {
+	logger.SimappLog.Infof("message [%v] to %v", msg.String(), httpend)
+	body := msg.msgPtr.Bytes()
+	switch msg.msgOp {
+	case modify_op:
+		return request(ctx, http.MethodPut, httpend, body)
+	case delete_op:
+		return requestDelete(ctx, httpend, body)
+	case replace_op:
+		if err := requestDelete(ctx, httpend, []byte(`""`)); err != nil {
+			return err
+		}
+	}
+	err := request(ctx, http.MethodPost, httpend, body)
+	if !errors.Is(err, errConflict) {
+		return err
+	}
+	if msg.msgType == subscriber {
+		return nil // a subscriber the webui has is not modified
+	}
+	return request(ctx, http.MethodPut, httpend, body)
+}
+
+// requestDelete does not fail if there is nothing to delete.
+func requestDelete(ctx context.Context, httpend string, body []byte) error {
+	if err := request(ctx, http.MethodDelete, httpend, body); !errors.Is(err, errNotFound) {
+		return err
+	}
+	return nil
+}
+
+func request(ctx context.Context, method, httpend string, body []byte) error {
+	// The request does not end with ctx, only its retries do: see sendHttpReqMsg.
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), method, httpend, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	// set the request header Content-Type for json
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	rsp, err := sendHttpReqMsg(ctx, req)
+	if rsp != nil {
+		if closeErr := rsp.Body.Close(); closeErr != nil {
+			logger.SimappLog.Errorln(closeErr)
+		}
+		switch rsp.StatusCode {
+		case http.StatusConflict:
+			return errConflict
+		case http.StatusNotFound:
+			return errNotFound
+		}
+	}
+	if err != nil {
+		return err
+	}
+	logger.SimappLog.Infof("message %s %v to %v success", method, rsp.StatusCode, httpend)
+	return nil
 }

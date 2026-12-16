@@ -166,6 +166,12 @@ func TestCompareGroupDetectsRangeChanges(t *testing.T) {
 			},
 		},
 		{
+			name: "imsi list",
+			mutate: func(group *factory.DevGroup) {
+				group.Imsis = []string{"123456789123452"}
+			},
+		},
+		{
 			name: "msisdn range",
 			mutate: func(group *factory.DevGroup) {
 				group.MsisdnEnd = "msisdn-7000000004"
@@ -318,5 +324,62 @@ func TestNetworkSliceChargingDataIsSentAndCompared(t *testing.T) {
 	sliceNew.ApplicationFilteringRules = []*factory.ApplicationFilteringRules{&ruleNew}
 	if !compareNetworkSlice(&sliceNew, sliceOld) {
 		t.Fatal("compareNetworkSlice returned false for a charging-data change")
+	}
+}
+
+func TestCompareNetworkSliceSiteInfo(t *testing.T) {
+	siteInfo := func() *factory.SiteInfo {
+		return &factory.SiteInfo{
+			SiteName: "site1",
+			Plmn:     &factory.Plmn{Mcc: "001", Mnc: "01"},
+			Upf:      &factory.Upf{UpfName: "upf", UpfPort: 8805},
+			Gnb:      []*factory.Gnb{{Name: "gnb1", Tac: 1}, {Name: "gnb2", Tac: 2}},
+		}
+	}
+	withoutUpf := siteInfo()
+	withoutUpf.Upf = nil
+	renamedUpf := siteInfo()
+	renamedUpf.Upf.UpfName = "upf2"
+	movedUpf := siteInfo()
+	movedUpf.Upf.UpfPort = 8806
+	changedPlmn := siteInfo()
+	changedPlmn.Plmn.Mnc = "02"
+	removedGnb := siteInfo()
+	removedGnb.Gnb = removedGnb.Gnb[:1]
+
+	tests := []struct {
+		siteOld *factory.SiteInfo
+		siteNew *factory.SiteInfo
+		name    string
+		changed bool
+	}{
+		{name: "unchanged", siteOld: siteInfo(), siteNew: siteInfo()},
+		{name: "unchanged without upf", siteOld: withoutUpf, siteNew: withoutUpf},
+		{name: "unchanged without site-info"},
+		{name: "upf added", siteOld: withoutUpf, siteNew: siteInfo(), changed: true},
+		{name: "upf removed", siteOld: siteInfo(), siteNew: withoutUpf, changed: true},
+		{name: "site-info removed", siteOld: siteInfo(), changed: true},
+		{name: "upf name", siteOld: siteInfo(), siteNew: renamedUpf, changed: true},
+		{name: "upf port", siteOld: siteInfo(), siteNew: movedUpf, changed: true},
+		{name: "plmn", siteOld: siteInfo(), siteNew: changedPlmn, changed: true},
+		{name: "gnb removed", siteOld: siteInfo(), siteNew: removedGnb, changed: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			sliceOld := &factory.NetworkSlice{SiteInfo: test.siteOld}
+			sliceNew := &factory.NetworkSlice{SiteInfo: test.siteNew}
+			if changed := compareNetworkSlice(sliceNew, sliceOld); changed != test.changed {
+				t.Errorf("compareNetworkSlice returned %v, want %v", changed, test.changed)
+			}
+		})
+	}
+}
+
+func TestDispatchNetworkSliceWithoutSiteInfo(t *testing.T) {
+	configMsgChan := make(chan configMessage, 1)
+	dispatchNetworkSlice(configMsgChan, &factory.NetworkSlice{Name: "slice1"}, modify_op, nil)
+	if len(configMsgChan) != 1 {
+		t.Fatal("dispatchNetworkSlice did not enqueue a message")
 	}
 }

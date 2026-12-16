@@ -67,15 +67,27 @@ func getNextBackoffInterval(retry, interval uint) uint {
 	return uint(nextInterval)
 }
 
-func sendHttpReqMsg(req *http.Request) (*http.Response, error) {
-	// Keep sending request to Http server until response is success
+// sleep waits for d, or until ctx is done.
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// sendHttpReqMsg keeps sending the request until the server answers it with a success or a client
+// error, or ctx is done. An attempt in flight is not interrupted: the client's timeout ends it.
+func sendHttpReqMsg(ctx context.Context, req *http.Request) (*http.Response, error) {
 	var retries uint = 0
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		logger.SimappLog.Errorln(err)
 	}
 	for {
-		cloneReq := req.Clone(context.Background())
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cloneReq := req.Clone(req.Context())
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		cloneReq.Body = io.NopCloser(bytes.NewReader(body))
 		rsp, err := client.Do(cloneReq)
@@ -93,7 +105,7 @@ func sendHttpReqMsg(req *http.Request) (*http.Response, error) {
 			}
 			nextInterval := getNextBackoffInterval(retries, 2)
 			logger.SimappLog.Errorf("http req send error [%v], retrying after %d sec", err, nextInterval)
-			time.Sleep(time.Second * time.Duration(nextInterval))
+			sleep(ctx, time.Second*time.Duration(nextInterval))
 			continue
 		}
 
@@ -130,7 +142,7 @@ func sendHttpReqMsg(req *http.Request) (*http.Response, error) {
 			if err != nil {
 				logger.SimappLog.Infoln(err)
 			}
-			time.Sleep(time.Second * time.Duration(nextInterval))
+			sleep(ctx, time.Second*time.Duration(nextInterval))
 		}
 	}
 }

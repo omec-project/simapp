@@ -44,7 +44,6 @@ type DevGroup struct {
 	MsisdnEnd    string     `yaml:"msisdn-end,omitempty" json:"msisdn-end,omitempty"`
 	IpDomainName string     `yaml:"ip-domain-name,omitempty" json:"ip-domain-name,omitempty"`
 	IpDomains    []IpDomain `yaml:"ip-domains,omitempty" json:"ip-domains,omitempty"`
-	Visited      bool       `yaml:"-" json:"-"`
 }
 
 type IpDomain struct {
@@ -79,8 +78,6 @@ type NetworkSlice struct {
 	DevGroups                 []string                     `yaml:"site-device-group,omitempty" json:"site-device-group,omitempty"`
 	SiteInfo                  *SiteInfo                    `yaml:"site-info,omitempty" json:"site-info,omitempty"`
 	ApplicationFilteringRules []*ApplicationFilteringRules `yaml:"application-filtering-rules,omitempty" json:"application-filtering-rules,omitempty"`
-	Visited                   bool                         `yaml:"-" json:"-"`
-	Modified                  bool                         `yaml:"-" json:"-"`
 }
 
 type SliceId struct {
