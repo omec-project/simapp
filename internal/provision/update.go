@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/omec-project/simapp/internal/factory"
@@ -39,8 +40,18 @@ func isImsiInSubscribers(imsi int, subscribers []*factory.Subscriber) (bool, *fa
 	return false, nil
 }
 
-// UpdateConfig diffs the config file f against the running one and dispatches the changes.
+// updateMu keeps two reloads from running at once: the one WatchConfig does when it starts, and
+// the one of a change that arrives meanwhile.
+var updateMu sync.Mutex
+
+// UpdateConfig diffs the config file f against the running one and dispatches the changes. Like
+// the initial provisioning it goes in order, subscribers, device groups and then network slices,
+// and waits for each phase to be sent before it starts the next: the webui builds a slice's
+// policy data from the groups and subscribers it holds at that moment.
 func UpdateConfig(f string) error {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+
 	if content, err := os.ReadFile(f); err != nil {
 		return err
 	} else {
@@ -55,6 +66,7 @@ func UpdateConfig(f string) error {
 		}
 
 		logger.SimappLog.Infoln("number of subscriber ranges in updated config", len(factory.SimappConfig.Configuration.Subscriber))
+		var subscriberWg, groupWg, sliceWg sync.WaitGroup
 		var newImsiList []uint64
 		for _, newSubscribers := range NewSimappConfig.Configuration.Subscriber {
 			logger.SimappLog.Infoln("Subscribers:")
@@ -97,6 +109,8 @@ func UpdateConfig(f string) error {
 				msg.msgType = subscriber
 				msg.name = newSubscribers.UeId
 				msg.msgOp = add_op
+				msg.wg = &subscriberWg
+				subscriberWg.Add(1)
 				MsgChan <- msg
 			}
 		}
@@ -126,11 +140,14 @@ func UpdateConfig(f string) error {
 					msg.msgType = subscriber
 					msg.name = fmt.Sprintf("%015d", k)
 					msg.msgOp = delete_op
+					msg.wg = &subscriberWg
+					subscriberWg.Add(1)
 					MsgChan <- msg
 				}
 			}
 		}
 		factory.SimappConfig.Configuration.Subscriber = NewSimappConfig.Configuration.Subscriber
+		subscriberWg.Wait()
 		// end process subscriber update
 
 		for _, group := range factory.SimappConfig.Configuration.DevGroup {
@@ -144,7 +161,7 @@ func UpdateConfig(f string) error {
 					if configChange {
 						// send Group Put
 						logger.SimappLog.Infoln("updated group config", groupNew.Name)
-						dispatchGroup(MsgChan, groupNew, modify_op, nil)
+						dispatchGroup(MsgChan, groupNew, modify_op, &groupWg)
 						// find all slices which are using this device group and mark them modified
 						for _, slice := range factory.SimappConfig.Configuration.NetworkSlice {
 							if slices.Contains(slice.DevGroups, groupOld.Name) {
@@ -162,14 +179,14 @@ func UpdateConfig(f string) error {
 			if !found {
 				// new Group - Send Post
 				logger.SimappLog.Infoln("new group config", groupNew.Name)
-				dispatchGroup(MsgChan, groupNew, add_op, nil)
+				dispatchGroup(MsgChan, groupNew, add_op, &groupWg)
 			}
 		}
 		// visit all groups see if slice is deleted...if found = false
 		for _, group := range factory.SimappConfig.Configuration.DevGroup {
 			if !group.Visited {
 				logger.SimappLog.Infoln("group deleted", group.Name)
-				dispatchGroup(MsgChan, group, delete_op, nil)
+				dispatchGroup(MsgChan, group, delete_op, &groupWg)
 				// find all slices which are using this device group and mark them modified
 				for _, slice := range factory.SimappConfig.Configuration.NetworkSlice {
 					if slices.Contains(slice.DevGroups, group.Name) {
@@ -180,6 +197,7 @@ func UpdateConfig(f string) error {
 		}
 
 		factory.SimappConfig.Configuration.DevGroup = NewSimappConfig.Configuration.DevGroup
+		groupWg.Wait()
 
 		// visit all sliceOld see if slice is deleted...if found = false
 		for _, slice := range factory.SimappConfig.Configuration.NetworkSlice {
@@ -194,11 +212,11 @@ func UpdateConfig(f string) error {
 					if sliceOld.Modified {
 						logger.SimappLog.Infoln("updated slice config", sliceNew.Name)
 						sliceOld.Modified = false
-						dispatchNetworkSlice(MsgChan, sliceNew, modify_op, nil)
+						dispatchNetworkSlice(MsgChan, sliceNew, modify_op, &sliceWg)
 					} else if configChange {
 						// send Slice Put
 						logger.SimappLog.Infoln("updated slice config", sliceNew.Name)
-						dispatchNetworkSlice(MsgChan, sliceNew, modify_op, nil)
+						dispatchNetworkSlice(MsgChan, sliceNew, modify_op, &sliceWg)
 					} else {
 						logger.SimappLog.Infoln("config not updated for slice", sliceNew.Name)
 					}
@@ -210,30 +228,43 @@ func UpdateConfig(f string) error {
 			if !found {
 				// new Slice - Send Post
 				logger.SimappLog.Infoln("new slice config", sliceNew.Name)
-				dispatchNetworkSlice(MsgChan, sliceNew, add_op, nil)
+				dispatchNetworkSlice(MsgChan, sliceNew, add_op, &sliceWg)
 			}
 		}
 		// visit all sliceOld see if slice is deleted...if found = false
 		for _, slice := range factory.SimappConfig.Configuration.NetworkSlice {
 			if !slice.Visited {
 				logger.SimappLog.Infoln("slice deleted", slice.Name)
-				dispatchNetworkSlice(MsgChan, slice, delete_op, nil)
+				dispatchNetworkSlice(MsgChan, slice, delete_op, &sliceWg)
 			}
 		}
 		factory.SimappConfig.Configuration.NetworkSlice = NewSimappConfig.Configuration.NetworkSlice
+		sliceWg.Wait()
 	}
 	return nil
 }
 
+// WatchConfig applies the changes of the config file SIMApp was started with, as they happen. Call
+// it once the initial provisioning is done, since both use the running config. A change made
+// during that provisioning is applied right away.
+//
+// On Kubernetes the file has to be the one in the ConfigMap's volume: a copy does not change when
+// the ConfigMap does.
 func WatchConfig() {
-	viper.WatchConfig()
+	configFile := viper.ConfigFileUsed()
 	viper.OnConfigChange(func(e fsnotify.Event) {
 		logger.SimappLog.Infoln("config file changed:", e.Name)
-		if err := UpdateConfig("config/simapp.yaml"); err != nil {
-			logger.SimappLog.Errorln("error in loading updated configuration", err)
-		} else {
-			logger.SimappLog.Infoln("successfully updated configuration")
-		}
+		reloadConfig(configFile)
 	})
-	logger.SimappLog.Infoln("watchConfig done")
+	viper.WatchConfig()
+	logger.SimappLog.Infoln("watching config file", configFile)
+	reloadConfig(configFile)
+}
+
+func reloadConfig(configFile string) {
+	if err := UpdateConfig(configFile); err != nil {
+		logger.SimappLog.Errorln("error in loading updated configuration", err)
+	} else {
+		logger.SimappLog.Infoln("successfully updated configuration")
+	}
 }

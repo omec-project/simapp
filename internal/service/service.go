@@ -78,7 +78,6 @@ func (s *SIMApp) Start() error {
 	s.handleTermination()
 
 	go provision.SendMessage(provision.MsgChan, s.subProvisionEndpt)
-	go provision.WatchConfig()
 
 	// Wait for webui to be ready before dispatching any messages.
 	provision.WaitForWebui(s.subProvisionEndpt)
@@ -109,6 +108,8 @@ func (s *SIMApp) Start() error {
 	provision.DispatchAllNetworkSlices(provision.MsgChan, &sliceWg)
 	sliceWg.Wait()
 	logger.SimappLog.Infoln("phase 3 complete: network slices provisioned")
+
+	go provision.WatchConfig()
 
 	http.HandleFunc("/synchronize", syncConfig)
 	err := s.syncServer.ListenAndServe()
